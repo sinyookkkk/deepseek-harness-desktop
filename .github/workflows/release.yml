@@ -10,8 +10,8 @@ permissions:
 
 env:
   # Public release asset holding the seed runtime built from the harness
-  # commit that contains the packaged directory-picker fix.
-  DSH_DESKTOP_RUNTIME_RELEASE: runtime-v0.2.3-alpha.2
+  # release 0.2.3-alpha.4.
+  DSH_DESKTOP_RUNTIME_RELEASE: runtime-v0.2.3-alpha.4
 
 jobs:
   build-installer:

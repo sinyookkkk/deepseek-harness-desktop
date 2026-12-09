@@ -23,9 +23,11 @@ pwsh scripts/build-installer.ps1
 - `prepare-runtime.ps1` 优先使用 `dist-exe/deepseek-harness-sdk-runtime-win-x64.exe`。该本地构建不存在时，它下载公开 PyPI 上最新的 `deepseek-harness-runtime-bin` win_amd64 wheel，校验 PyPI 发布的 SHA-256，并把 `deepseek-harness-sdk-runtime-win-x64.exe` 及其 `-rg.exe` sidecar 解压到 `resources/runtime/`。可用 `DSH_DESKTOP_RUNTIME_VERSION` 固定已发布的版本。
 - `prepare-node.ps1` 下载 Node 24.22.3 win-x64，按发布的 `SHASUMS256.txt` 校验；下载 pnpm 11.28.5，校验 npm registry 的 SHA-512 integrity；然后在 `resources/pnpm/` 中创建 `pnpm.cmd` shim。
 
-release workflow 在构建前把固定的 runtime release asset `runtime-v0.2.3-alpha.2` 下载到 `dist-exe/`，因此发布安装包携带该 runtime；本地构建仍使用本地 `dist-exe` 或 PyPI 回退。该 asset 必须是包含 plugin-market Worker 路径修复的构建：单文件 runtime 无法从 `file:` URL 启动 `@deepseek-ai/dsh-plugin-market` 的 Worker，因此其 `parse-thread` 入口改为传文件系统路径，并规范化 pkg 快照盘符。
+release workflow 在构建前把固定的 runtime release asset `runtime-v0.2.3-alpha.4` 下载到 `dist-exe/`，因此发布安装包携带该 runtime；本地构建仍使用本地 `dist-exe` 或 PyPI 回退。该 asset 必须是包含 plugin-market Worker 路径修复的构建：单文件 runtime 无法从 `file:` URL 启动 `@deepseek-ai/dsh-plugin-market` 的 Worker，因此其 `parse-thread` 入口改为传文件系统路径，并规范化 pkg 快照盘符。
 
 2026-11-27 该资产已按 harness 源码重新构建并重新上传，标签与版本串不变，因此 pin 继续有效：`deepseek-harness-sdk-runtime-win-x64.exe` 现为 `sha256 c031d8b2a278f00cc0711fe20805d3ce8e390e0902d6e6f2070f286c62585c89`（149,551,104 字节）。新增盘符拼写修复：URL 拼法的 Windows 路径（如 `/E:/repo/x`，聊天链接与 Markdown 目标使用的形式）现在解析为 `E:/repo/x`，不再解析为不存在的 `C:\E:\repo\x`，文件链接与图片目标因此恢复正常。`-rg.exe` sidecar 与上次上传逐字节相同。
+
+2026-12-09 种子运行时升到 harness 0.2.3-alpha.4 并以 `runtime-v0.2.3-alpha.4` 发布：`deepseek-harness-sdk-runtime-win-x64.exe` 为 `sha256 d719e160458702675d33bd44419866392f79db01b2ce79c820419c2ea83a6be3`（150,744,064 字节，`--version` 输出 `0.2.3-alpha.4`）。`-rg.exe` sidecar 仍与 0.2.3-alpha.2 上传逐字节相同。
 
 重新构建 `dist-exe/` 后要刷新已安装的应用，请先关闭应用，再运行 `pwsh scripts/update-installed-runtime.ps1`。脚本会在版本相同时同时替换种子运行时和已记录的运行时；只替换 `resources/runtime/` 不会影响已安装应用的运行时选择。
 
@@ -95,11 +97,11 @@ workspace = 'C:\Users\you'
 
 ## 实测数据
 
-- 安装包（0.2.3-alpha.2）：96.0 MB（`DeepSeek Harness_0.2.3-alpha.2_x64-setup.exe`，100,622,691 字节）。
+- 安装包（0.2.3-alpha.4）：103.9 MB（`DeepSeek Harness_0.2.3-alpha.4_x64-setup.exe`，108,979,614 字节）。
 - 安装后占用：246.0 MB（257,930,686 字节）。
 
-- 运行时更新载荷：`dsh.exe` 142.6 MB（149,535,232 字节）加 `dsh-rg.exe` 5.2 MB（5,429,760 字节）；导入会把两者复制到 `runtimes/<version>/`。
-- 种子运行时：来自 `runtime-v0.2.3-alpha.2` release asset 的 0.2.3-alpha.2；`--version` 输出 `0.2.3-alpha.2`，URL 行为 `dsh web: http://127.0.0.1:<port>/?token=<token>`。
+- 运行时更新载荷：`dsh.exe` 143.8 MB（150,744,064 字节）加 `dsh-rg.exe` 5.2 MB（5,429,760 字节）；导入会把两者复制到 `runtimes/<version>/`。
+- 种子运行时：来自 `runtime-v0.2.3-alpha.4` release asset 的 0.2.3-alpha.4；`--version` 输出 `0.2.3-alpha.4`，URL 行为 `dsh web: http://127.0.0.1:<port>/?token=<token>`。
 - 代理 shell PATH 检查：在没有系统 Node 的 `PATH` 下，`node --version`、`npm --version`、`npx --version`、`pnpm --version` 都能从内置目录解析；不需要安装器写入用户 PATH。
 
 ## 许可证

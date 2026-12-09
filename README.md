@@ -23,9 +23,11 @@ The script prepares the bundled payloads and then runs `cargo tauri build`:
 - `prepare-runtime.ps1` uses `dist-exe/deepseek-harness-sdk-runtime-win-x64.exe` when that local build exists. Otherwise it downloads the latest public PyPI `deepseek-harness-runtime-bin` win_amd64 wheel, verifies the SHA-256 digest published by PyPI, and extracts `deepseek-harness-sdk-runtime-win-x64.exe` with its `-rg.exe` sidecar into `resources/runtime/`. Set `DSH_DESKTOP_RUNTIME_VERSION` to pin a published version.
 - `prepare-node.ps1` downloads Node 24.22.3 win-x64, verifies it against the published `SHASUMS256.txt`, downloads pnpm 11.28.5, verifies its npm registry SHA-512 integrity, and creates the `pnpm.cmd` shim in `resources/pnpm/`.
 
-The release workflow downloads the pinned runtime release asset `runtime-v0.2.3-alpha.2` into `dist-exe/` before building, so release installers carry that runtime; local builds keep the local `dist-exe` or PyPI fallback. That asset must be the build containing the plugin-market Worker path fix: a single-file runtime cannot start `@deepseek-ai/dsh-plugin-market`'s Worker from a `file:` URL, so its `parse-thread` entry passes a filesystem path and normalizes the pkg snapshot drive.
+The release workflow downloads the pinned runtime release asset `runtime-v0.2.3-alpha.4` into `dist-exe/` before building, so release installers carry that runtime; local builds keep the local `dist-exe` or PyPI fallback. That asset must be the build containing the plugin-market Worker path fix: a single-file runtime cannot start `@deepseek-ai/dsh-plugin-market`'s Worker from a `file:` URL, so its `parse-thread` entry passes a filesystem path and normalizes the pkg snapshot drive.
 
 On 2026-11-27 that asset was rebuilt from the harness sources and re-uploaded under the same tag and version string, so the pin still resolves: `deepseek-harness-sdk-runtime-win-x64.exe` is now `sha256 c031d8b2a278f00cc0711fe20805d3ce8e390e0902d6e6f2070f286c62585c89` (149,551,104 bytes). It adds the drive-spelling fix: a URL-spelled Windows path such as `/E:/repo/x` (the form chat links and Markdown destinations use) now resolves to `E:/repo/x` instead of the nonexistent `C:\E:\repo\x`, so file links and image destinations open again. The `-rg.exe` sidecar is byte-identical to the previous upload.
+
+On 2026-12-09 the seed runtime moved to harness release 0.2.3-alpha.4 and was published as `runtime-v0.2.3-alpha.4`: `deepseek-harness-sdk-runtime-win-x64.exe` is `sha256 d719e160458702675d33bd44419866392f79db01b2ce79c820419c2ea83a6be3` (150,744,064 bytes, `--version` prints `0.2.3-alpha.4`). The `-rg.exe` sidecar is still byte-identical to the 0.2.3-alpha.2 upload.
 
 To refresh an existing installation after rebuilding `dist-exe/`, close the app and run `pwsh scripts/update-installed-runtime.ps1`. The script replaces the seed and the recorded runtime when both carry the same version; replacing only `resources/runtime/` leaves an existing installation on its recorded runtime.
 
@@ -95,11 +97,11 @@ workspace = 'C:\Users\you'
 
 ## Measurements
 
-- Installer (0.2.3-alpha.2): 96.0 MB (`DeepSeek Harness_0.2.3-alpha.2_x64-setup.exe`, 100,622,691 bytes).
+- Installer (0.2.3-alpha.4): 103.9 MB (`DeepSeek Harness_0.2.3-alpha.4_x64-setup.exe`, 108,979,614 bytes).
 - Installed footprint: 246.0 MB (257,930,686 bytes).
 
-- Runtime update payload: 142.6 MB (`dsh.exe`, 149,535,232 bytes) plus 5.2 MB (`dsh-rg.exe`, 5,429,760 bytes); an import copies both into `runtimes/<version>/`.
-- Seed runtime: 0.2.3-alpha.2 from the `runtime-v0.2.3-alpha.2` release asset; `--version` prints `0.2.3-alpha.2` and the URL line is `dsh web: http://127.0.0.1:<port>/?token=<token>`.
+- Runtime update payload: 143.8 MB (`dsh.exe`, 150,744,064 bytes) plus 5.2 MB (`dsh-rg.exe`, 5,429,760 bytes); an import copies both into `runtimes/<version>/`.
+- Seed runtime: 0.2.3-alpha.4 from the `runtime-v0.2.3-alpha.4` release asset; `--version` prints `0.2.3-alpha.4` and the URL line is `dsh web: http://127.0.0.1:<port>/?token=<token>`.
 - Agent-shell PATH spike: `node --version`, `npm --version`, `npx --version`, and `pnpm --version` resolve from the bundled directories with no system Node on `PATH`; no installer-managed user PATH entry is needed.
 
 ## License
