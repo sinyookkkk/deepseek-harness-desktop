@@ -54,6 +54,7 @@ jobs:
           AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT }}
           AZURE_TRUSTED_SIGNING_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_PROFILE }}
           DSH_DESKTOP_REQUIRE_SIGNING: '0'
+          DSH_DESKTOP_RUNTIME_MODE: pinned
         run: ./scripts/build-installer.ps1
 
       - name: Report signatures

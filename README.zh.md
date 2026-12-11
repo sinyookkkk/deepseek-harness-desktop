@@ -12,18 +12,39 @@ description: "面向自用的 Tauri 2 桌面外壳：在 Windows x64 上从内�
 
 ## 构建
 
-构建脚本需要 PowerShell 7、Rust 工具链和 Tauri CLI（本应用记录的 `cargo tauri --version` 为 2.12.6）。在应用目录中运行（本仓库中为 `apps/desktop-tauri`；独立检出时为仓库根目录）：
+步骤 1 的 Harness runtime 构建需要 Node 24.22.3 x64、pnpm 11.28.5，且 Harness 依赖已安装。步骤 2 的 Desktop 安装包构建需要 PowerShell 7、Rust 工具链和 Tauri CLI（本应用记录的 `cargo tauri --version` 为 2.12.6）；Desktop 脚本会为安装包自行准备 Node/pnpm 工具链。
 
 ```powershell
 pwsh scripts/build-installer.ps1
 ```
 
-脚本先准备内置载荷，再执行 `cargo tauri build`：
+构建分为两个独立步骤，必须先完成步骤 1，再执行步骤 2：
 
-- `prepare-runtime.ps1` 优先使用 `dist-exe/deepseek-harness-sdk-runtime-win-x64.exe`。该本地构建不存在时，它下载公开 PyPI 上最新的 `deepseek-harness-runtime-bin` win_amd64 wheel，校验 PyPI 发布的 SHA-256，并把 `deepseek-harness-sdk-runtime-win-x64.exe` 及其 `-rg.exe` sidecar 解压到 `resources/runtime/`。可用 `DSH_DESKTOP_RUNTIME_VERSION` 固定已发布的版本。
-- `prepare-node.ps1` 下载 Node 24.22.3 win-x64，按发布的 `SHASUMS256.txt` 校验；下载 pnpm 11.28.5，校验 npm registry 的 SHA-512 integrity；然后在 `resources/pnpm/` 中创建 `pnpm.cmd` shim。
+**步骤 1：在 `deepseek-harness` 仓库根目录编译 runtime**
 
-release workflow 在构建前把固定的 runtime release asset `runtime-v0.2.3-alpha.4` 下载到 `dist-exe/`，因此发布安装包携带该 runtime；本地构建仍使用本地 `dist-exe` 或 PyPI 回退。该 asset 必须是包含 plugin-market Worker 路径修复的构建：单文件 runtime 无法从 `file:` URL 启动 `@deepseek-ai/dsh-plugin-market` 的 Worker，因此其 `parse-thread` 入口改为传文件系统路径，并规范化 pkg 快照盘符。
+```powershell
+node --version # 应为 v24.22.3
+pnpm --version # 应为 11.28.5
+pnpm exec tsx scripts/build-exe-for-python-sdk.ts --targets=node24-win-x64
+```
+
+该命令生成 `deepseek-harness/dist-exe/deepseek-harness-sdk-runtime-win-x64.exe` 和同目录的 `-rg.exe` sidecar，并同步更新 Harness 的 Python SDK runtime 产物。
+
+**步骤 2：在 `deepseek-harness-desktop` 仓库根目录编译安装包**
+
+```powershell
+pwsh scripts/build-installer.ps1
+```
+
+Desktop 脚本只消费步骤 1 已生成的 runtime，不会再进入 Harness 仓库编译。默认从同级 `../deepseek-harness/dist-exe/` 读取；若两个仓库不在同级目录，先设置：
+
+```powershell
+$env:DSH_HARNESS_REPO = 'E:\workspace\deepseek-harness'
+```
+
+随后脚本将 runtime 复制到 `resources/runtime/`，准备随包携带的 Node 24.22.3 和 pnpm 11.28.5，再由 `cargo tauri build` 编译外壳并生成 NSIS 安装包。
+
+GitHub Release 工作流不检出你的本地 Harness 仓库，而是明确使用 `DSH_DESKTOP_RUNTIME_MODE=pinned`，在构建前下载固定的 `runtime-v0.2.3-alpha.4` 到 `dist-exe/`。因此，本地安装包与 GitHub Actions 安装包的 runtime 来源可能不同；要让远端发布也包含新 runtime，需要先发布/更新对应 runtime asset，并更新 workflow pin。该固定 asset 包含 plugin-market Worker 路径修复：单文件 runtime 的 Worker 入口使用文件系统路径，并规范化 pkg 快照盘符。
 
 2026-11-27 该资产已按 harness 源码重新构建并重新上传，标签与版本串不变，因此 pin 继续有效：`deepseek-harness-sdk-runtime-win-x64.exe` 现为 `sha256 c031d8b2a278f00cc0711fe20805d3ce8e390e0902d6e6f2070f286c62585c89`（149,551,104 字节）。新增盘符拼写修复：URL 拼法的 Windows 路径（如 `/E:/repo/x`，聊天链接与 Markdown 目标使用的形式）现在解析为 `E:/repo/x`，不再解析为不存在的 `C:\E:\repo\x`，文件链接与图片目标因此恢复正常。`-rg.exe` sidecar 与上次上传逐字节相同。
 

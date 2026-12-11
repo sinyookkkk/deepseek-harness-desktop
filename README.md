@@ -12,18 +12,39 @@ This application is a small Tauri 2 shell around the dsh Web UI for Windows 10 a
 
 ## Build
 
-The build scripts need PowerShell 7, a Rust toolchain, and the Tauri CLI (`cargo tauri --version` reports 2.12.6 for this application). Run from the application directory (in this repository, `apps/desktop-tauri`; in a standalone checkout, the repository root):
+Step 1, the Harness runtime build, requires Node 24.22.3 x64, pnpm 11.28.5, and installed Harness dependencies. Step 2, the Desktop installer build, requires PowerShell 7, a Rust toolchain, and the Tauri CLI (`cargo tauri --version` reports 2.12.6 for this application); its script prepares the Node/pnpm toolchain bundled in the installer.
 
 ```powershell
 pwsh scripts/build-installer.ps1
 ```
 
-The script prepares the bundled payloads and then runs `cargo tauri build`:
+Build in two separate steps, in order:
 
-- `prepare-runtime.ps1` uses `dist-exe/deepseek-harness-sdk-runtime-win-x64.exe` when that local build exists. Otherwise it downloads the latest public PyPI `deepseek-harness-runtime-bin` win_amd64 wheel, verifies the SHA-256 digest published by PyPI, and extracts `deepseek-harness-sdk-runtime-win-x64.exe` with its `-rg.exe` sidecar into `resources/runtime/`. Set `DSH_DESKTOP_RUNTIME_VERSION` to pin a published version.
-- `prepare-node.ps1` downloads Node 24.22.3 win-x64, verifies it against the published `SHASUMS256.txt`, downloads pnpm 11.28.5, verifies its npm registry SHA-512 integrity, and creates the `pnpm.cmd` shim in `resources/pnpm/`.
+**Step 1: Build the runtime from the `deepseek-harness` repository root**
 
-The release workflow downloads the pinned runtime release asset `runtime-v0.2.3-alpha.4` into `dist-exe/` before building, so release installers carry that runtime; local builds keep the local `dist-exe` or PyPI fallback. That asset must be the build containing the plugin-market Worker path fix: a single-file runtime cannot start `@deepseek-ai/dsh-plugin-market`'s Worker from a `file:` URL, so its `parse-thread` entry passes a filesystem path and normalizes the pkg snapshot drive.
+```powershell
+node --version # expect v24.22.3
+pnpm --version # expect 11.28.5
+pnpm exec tsx scripts/build-exe-for-python-sdk.ts --targets=node24-win-x64
+```
+
+This produces `deepseek-harness/dist-exe/deepseek-harness-sdk-runtime-win-x64.exe` and its `-rg.exe` sidecar, and updates the Harness Python SDK runtime artifacts.
+
+**Step 2: Build the installer from the `deepseek-harness-desktop` repository root**
+
+```powershell
+pwsh scripts/build-installer.ps1
+```
+
+The Desktop script only consumes the runtime from step 1; it does not invoke a Harness build. By default it reads the sibling `../deepseek-harness/dist-exe/`. If the two checkouts are not siblings, set the Harness path first:
+
+```powershell
+$env:DSH_HARNESS_REPO = 'E:\workspace\deepseek-harness'
+```
+
+The script copies the runtime into `resources/runtime/`, prepares the bundled Node 24.22.3 and pnpm 11.28.5 toolchain, then runs `cargo tauri build` to compile the shell and create the NSIS installer.
+
+The GitHub Release workflow does not check out your local Harness repository. It explicitly uses `DSH_DESKTOP_RUNTIME_MODE=pinned` and downloads the pinned `runtime-v0.2.3-alpha.4` asset into `dist-exe/` before building. Therefore, local and GitHub Actions installers may contain runtimes from different sources; to include a newer runtime in a remote release, publish/update its runtime asset first and update the workflow pin. The pinned asset includes the plugin-market Worker path fix: the single-file runtime uses a filesystem path for its Worker entry and normalizes the pkg snapshot drive.
 
 On 2026-11-27 that asset was rebuilt from the harness sources and re-uploaded under the same tag and version string, so the pin still resolves: `deepseek-harness-sdk-runtime-win-x64.exe` is now `sha256 c031d8b2a278f00cc0711fe20805d3ce8e390e0902d6e6f2070f286c62585c89` (149,551,104 bytes). It adds the drive-spelling fix: a URL-spelled Windows path such as `/E:/repo/x` (the form chat links and Markdown destinations use) now resolves to `E:/repo/x` instead of the nonexistent `C:\E:\repo\x`, so file links and image destinations open again. The `-rg.exe` sidecar is byte-identical to the previous upload.
 
