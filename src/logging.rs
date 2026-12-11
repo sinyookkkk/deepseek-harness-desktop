@@ -1,20 +1,79 @@
 //! Sidecar stderr logging. Token-bearing values are redacted; stdout is never persisted.
 //!
-//! shortcut: the log appends without rotation. Add size-based rotation if the
-//! file becomes large enough to matter for disk use.
+//! One file handle is shared by every clone, so writes from the stderr reader
+//! and the supervisor are serialized and cannot splice into one another.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Appends redacted sidecar stderr lines to one log file.
+/// Rotate once the log passes this size.
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Appends redacted, timestamped stderr lines to one rotating log file.
 #[derive(Debug, Clone)]
 pub struct SidecarLog {
+    inner: Arc<Mutex<LogWriter>>,
+}
+
+#[derive(Debug)]
+struct LogWriter {
     path: PathBuf,
+    file: Option<File>,
+    size: u64,
+}
+
+impl LogWriter {
+    fn open(path: &PathBuf) -> Result<(Option<File>, u64), String> {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+        let size = file
+            .metadata()
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        Ok((Some(file), size))
+    }
+
+    fn append(&mut self, stamp: u128, redacted: &str) {
+        let record = format!("[{stamp}] {redacted}\n");
+        if self.size.saturating_add(record.len() as u64) > MAX_LOG_BYTES {
+            self.rotate();
+        }
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        if let Err(error) = file.write_all(record.as_bytes()) {
+            eprintln!("dsh desktop: cannot write {}: {error}", self.path.display());
+            return;
+        }
+        let _ = file.flush();
+        self.size = self.size.saturating_add(record.len() as u64);
+    }
+
+    fn rotate(&mut self) {
+        self.file.take();
+        let rotated = self.path.with_extension("log.1");
+        if rotated.exists() {
+            let _ = fs::remove_file(&rotated);
+        }
+        let _ = fs::rename(&self.path, &rotated);
+        match Self::open(&self.path) {
+            Ok((file, size)) => {
+                self.file = file;
+                self.size = size;
+            }
+            Err(error) => eprintln!("dsh desktop: {error}"),
+        }
+    }
 }
 
 impl SidecarLog {
-    /// Ensure the log directory exists.
+    /// Ensure the log directory and file exist.
     ///
     /// @param path - log file path.
     pub fn new(path: PathBuf) -> Result<Self, String> {
@@ -22,7 +81,10 @@ impl SidecarLog {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
         }
-        Ok(Self { path })
+        let (file, size) = LogWriter::open(&path)?;
+        Ok(Self {
+            inner: Arc::new(Mutex::new(LogWriter { path, file, size })),
+        })
     }
 
     /// Append one stderr line after redaction.
@@ -33,10 +95,12 @@ impl SidecarLog {
     /// @param line - raw stderr line.
     pub fn append(&self, line: &str) {
         let redacted = redact(line);
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            if let Err(error) = writeln!(file, "{redacted}") {
-                eprintln!("dsh desktop: cannot write {}: {error}", self.path.display());
-            }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis())
+            .unwrap_or(0);
+        if let Ok(mut writer) = self.inner.lock() {
+            writer.append(stamp, &redacted);
         }
     }
 }
@@ -217,9 +281,10 @@ mod tests {
     #[test]
     fn token_line_is_redacted_in_the_log() {
         let dir = TempDir::new();
-        let log = SidecarLog::new(dir.path().join("sidecar.log")).expect("create log");
+        let path = dir.path().join("sidecar.log");
+        let log = SidecarLog::new(path.clone()).expect("create log");
         log.append("GET /?token=s3cret HTTP/1.1");
-        let contents = fs::read_to_string(&log.path).expect("read log");
+        let contents = fs::read_to_string(&path).expect("read log");
         assert!(contents.contains("token=[redacted]"), "log was {contents:?}");
         assert!(!contents.contains("s3cret"), "log was {contents:?}");
     }
@@ -227,12 +292,28 @@ mod tests {
     #[test]
     fn stdout_handshake_line_is_not_persisted() {
         let dir = TempDir::new();
-        let log = SidecarLog::new(dir.path().join("sidecar.log")).expect("create log");
+        let path = dir.path().join("sidecar.log");
+        let log = SidecarLog::new(path.clone()).expect("create log");
         log.append("sidecar started");
         let line = "dsh web: http://127.0.0.1:43123/?token=s3cret";
         assert!(crate::sidecar::parse_entry_url(line).is_some());
-        let contents = fs::read_to_string(&log.path).expect("read log");
+        let contents = fs::read_to_string(&path).expect("read log");
         assert!(!contents.contains("43123"), "stdout leaked into the log: {contents:?}");
         assert!(!contents.contains("s3cret"), "stdout leaked into the log: {contents:?}");
+    }
+
+    #[test]
+    fn clones_share_one_timestamped_log() {
+        let dir = TempDir::new();
+        let path = dir.path().join("sidecar.log");
+        let log = SidecarLog::new(path.clone()).expect("create log");
+        let other = log.clone();
+        log.append("first");
+        other.append("second");
+        let contents = fs::read_to_string(&path).expect("read log");
+        let lines: Vec<_> = contents.lines().collect();
+        assert_eq!(lines.len(), 2, "log was {contents:?}");
+        assert!(lines[0].starts_with('[') && lines[0].contains("] first"));
+        assert!(lines[1].starts_with('[') && lines[1].contains("] second"));
     }
 }

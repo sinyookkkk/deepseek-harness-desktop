@@ -203,7 +203,8 @@ impl AppState {
 
     fn selected_from_seed(&self) -> Option<SelectedRuntime> {
         let exe = self.layout.seed_runtime();
-        let version = runtime::probe_version(&exe).ok()?;
+        let version =
+            runtime::cached_or_probe_version(&exe, &self.layout.seed_version_file()).ok()?;
         Some(SelectedRuntime {
             exe,
             version,
@@ -290,7 +291,7 @@ fn boot(app: &AppHandle) -> Result<(), String> {
     }
     let version = match selection.version {
         Some(version) => version,
-        None => runtime::probe_version(&selection.exe)?,
+        None => runtime::cached_or_probe_version(&selection.exe, &layout.seed_version_file())?,
     };
     let selected = SelectedRuntime {
         exe: selection.exe,

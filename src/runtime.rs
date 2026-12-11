@@ -5,11 +5,22 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+/// Cached version of the bundled seed runtime, invalidated when the file changes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeedVersion {
+    /// Version reported by `dsh.exe --version`.
+    pub version: String,
+    /// Size of the executable when the version was probed.
+    pub size: u64,
+    /// Modification time of the executable, in milliseconds since the epoch.
+    pub modified_ms: u64,
+}
 
 /// Where the selected runtime came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +169,56 @@ fn seed_selection(
 /// @returns the reported semantic version.
 pub fn probe_version(exe: &Path) -> Result<Version, String> {
     validate_with(exe, run_version)
+}
+
+/// Read the cached version of the seed runtime, probing and caching it when the
+/// executable has changed.
+///
+/// A changed file size or modification time invalidates the cache, so replacing
+/// the bundled seed during an update cannot leave a stale version in About.
+///
+/// @param exe - seed runtime executable.
+/// @param cache - version cache file.
+/// @returns the semantic version reported by the runtime.
+pub fn cached_or_probe_version(exe: &Path, cache: &Path) -> Result<Version, String> {
+    let metadata = fs::metadata(exe)
+        .map_err(|error| format!("cannot read runtime metadata {}: {error}", exe.display()))?;
+    let size = metadata.len();
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+
+    if modified_ms != 0 {
+        if let Ok(contents) = fs::read_to_string(cache) {
+            if let Ok(cached) = serde_json::from_str::<SeedVersion>(&contents) {
+                if cached.size == size && cached.modified_ms == modified_ms {
+                    if let Ok(version) = Version::parse(&cached.version) {
+                        return Ok(version);
+                    }
+                }
+            }
+        }
+    }
+
+    let version = probe_version(exe)?;
+    let record = SeedVersion {
+        version: version.to_string(),
+        size,
+        modified_ms,
+    };
+    if let Some(parent) = cache.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(contents) = serde_json::to_string_pretty(&record) {
+        let temporary = cache.with_extension("json.tmp");
+        if fs::write(&temporary, contents).is_ok() {
+            let _ = fs::rename(&temporary, cache);
+        }
+    }
+    Ok(version)
 }
 
 /// Validate a runtime executable through an injectable version probe.
@@ -504,5 +565,44 @@ mod tests {
         // The pure-copy path is covered by the selection tests; this negative
         // case proves a non-runtime executable is rejected before installation.
         assert!(!pointer_file.exists());
+    }
+
+    #[test]
+    fn cached_seed_version_skips_the_probe() {
+        let dir = TempDir::new();
+        let exe = dir.path().join("seed.exe");
+        touch(&exe);
+        let metadata = fs::metadata(&exe).expect("metadata");
+        let modified_ms = metadata
+            .modified()
+            .expect("modified")
+            .duration_since(UNIX_EPOCH)
+            .expect("epoch")
+            .as_millis() as u64;
+        let cache = dir.path().join("seed-version.json");
+        let record = SeedVersion {
+            version: "9.9.9".to_owned(),
+            size: metadata.len(),
+            modified_ms,
+        };
+        fs::write(&cache, serde_json::to_string(&record).expect("serialize")).expect("write cache");
+        // No sibling sidecar exists, so a real probe would fail here.
+        let version = cached_or_probe_version(&exe, &cache).expect("cached version");
+        assert_eq!(version.to_string(), "9.9.9");
+    }
+
+    #[test]
+    fn changed_seed_file_invalidates_cached_version() {
+        let dir = TempDir::new();
+        let exe = dir.path().join("seed.exe");
+        touch(&exe);
+        let cache = dir.path().join("seed-version.json");
+        let stale = SeedVersion {
+            version: "9.9.9".to_owned(),
+            size: 0,
+            modified_ms: 0,
+        };
+        fs::write(&cache, serde_json::to_string(&stale).expect("serialize")).expect("write cache");
+        assert!(cached_or_probe_version(&exe, &cache).is_err());
     }
 }

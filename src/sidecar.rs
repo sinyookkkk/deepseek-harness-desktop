@@ -66,8 +66,6 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     }
     let toolchain = toolchain_path(&config, &layout)?;
     let generation = state.next_generation();
-    let port = free_port()
-        .map_err(|error| format!("Cannot find a free port for the dsh runtime: {error}"))?;
     let profile_directory = paths::resolve_harness_home(
         config.dsh_home.as_deref(),
         env::var_os("DSH_HOME").as_deref(),
@@ -86,7 +84,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     }
     arguments.push("--no-open".to_owned());
     arguments.push("--port".to_owned());
-    arguments.push(port.to_string());
+    arguments.push("0".to_owned());
     log.append(&format!(
         "starting {} {} (profile initialization: {first_launch})",
         runtime.exe.display(),
@@ -201,7 +199,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
 
     let outcome = wait_for_url(app, &mut child, &receiver, &tail);
     match outcome {
-        Ok(()) => {
+        Ok(port) => {
             state.mark_runtime_stable(generation, &runtime.version.to_string());
             state
                 .log
@@ -243,12 +241,14 @@ fn failed_start(
     Err(message)
 }
 
+/// Wait for the runtime to publish its entry URL, navigate the window, and
+/// return the OS-assigned port encoded in that URL.
 fn wait_for_url(
     app: &AppHandle,
     child: &mut Child,
     receiver: &Receiver<String>,
     tail: &Arc<Mutex<VecDeque<String>>>,
-) -> Result<(), String> {
+) -> Result<u16, String> {
     let deadline = Instant::now() + URL_WAIT;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -269,13 +269,16 @@ fn wait_for_url(
                         .ok_or("The application window is missing.")?;
                     let parsed = tauri::Url::parse(&url)
                         .map_err(|error| format!("The dsh runtime published an invalid URL: {error}"))?;
+                    let port = parsed
+                        .port()
+                        .ok_or("The dsh runtime published a URL without a port.")?;
                     if let Ok(mut origin) = app.state::<AppState>().origin.lock() {
                         *origin = Some(parsed.origin().ascii_serialization());
                     }
                     window
                         .navigate(parsed)
                         .map_err(|error| format!("Cannot load the dsh Web UI: {error}"))?;
-                    return Ok(());
+                    return Ok(port);
                 }
             }
             Err(RecvTimeoutError::Timeout) => match child.try_wait() {
@@ -397,14 +400,6 @@ fn toolchain_path(config: &Config, layout: &Layout) -> Result<String, String> {
     env::join_paths(entries)
         .map(|value| value.to_string_lossy().into_owned())
         .map_err(|error| format!("Cannot compose the toolchain PATH: {error}"))
-}
-
-fn free_port() -> std::io::Result<u16> {
-    // shortcut: the OS-assigned port is released before dsh binds it, so
-    // another process can claim it in between. Add a bounded retry on bind
-    // failure if collisions become observable.
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-    Ok(listener.local_addr()?.port())
 }
 
 #[cfg(test)]

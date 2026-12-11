@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub const RUNTIME_EXE: &str = "deepseek-harness-sdk-runtime-win-x64.exe";
 /// Pointer file recording the selected installed runtime.
 pub const POINTER_FILE: &str = "current.json";
+/// Cached version of the bundled seed runtime.
+pub const SEED_VERSION_FILE: &str = "seed-version.json";
 
 /// Resolve the resource root that holds `runtime/`, `node/`, and `pnpm/`.
 ///
@@ -63,6 +65,11 @@ impl Layout {
     /// @returns the selected-runtime pointer file.
     pub fn pointer_file(&self) -> PathBuf {
         self.runtimes_dir().join(POINTER_FILE)
+    }
+
+    /// @returns the cached seed runtime version file.
+    pub fn seed_version_file(&self) -> PathBuf {
+        self.runtimes_dir().join(SEED_VERSION_FILE)
     }
 
     /// @returns the shell configuration file.
